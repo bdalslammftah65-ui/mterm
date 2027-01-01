@@ -1,4 +1,4 @@
-name: Build MTerm APK
+name: Build Termus APK
 
 on:
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
           targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        run: cargo install cargo-ndk --locked
 
       - name: Build Rust core (.so)
         working-directory: rust-core
@@ -47,6 +47,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mterm-direct-debug
+          name: termus-direct-debug
           path: app/build/outputs/apk/direct/debug/*.apk
-
