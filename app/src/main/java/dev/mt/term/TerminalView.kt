@@ -3,10 +3,11 @@ package dev.mt.term
 import android.app.AlertDialog
 import android.content.*
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.*
 import android.view.inputmethod.*
-import android.widget.Toast
+import android.widget.*
 
 class TerminalView(c: Context) : View(c) {
     var handle = 0L
@@ -28,7 +29,7 @@ class TerminalView(c: Context) : View(c) {
     // عدد أشكال كل حرف من U+0621 إلى U+064A
     private val forms = "12222424244444222244444444" + "000000" + "4444444224"
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        typeface = runCatching { Typeface.createFromFile("/system/fonts/DroidSansMono.ttf") }.getOrDefault(Typeface.MONOSPACE)
         textSize = 13 * resources.displayMetrics.scaledDensity
         fontFeatureSettings = "'liga' off"
     }
@@ -66,7 +67,7 @@ class TerminalView(c: Context) : View(c) {
             if (lines != 0) { dy -= lines * ch; scroll = (scroll + lines).coerceIn(0, history); invalidate() }
             return true
         }
-        override fun onLongPress(e: MotionEvent) = showClipMenu()
+        override fun onLongPress(e: MotionEvent) = showClipMenu(e.x, e.y)
     })
     private val zoom = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
@@ -130,15 +131,32 @@ class TerminalView(c: Context) : View(c) {
             write(clip.getItemAt(0).coerceToText(context).toString().replace("\r\n", "\n").replace('\n', '\r'))
     }
 
-    private fun showClipMenu() {
-        AlertDialog.Builder(context)
-            .setItems(arrayOf("لصق", "نسخ الشاشة", "تحديد أسطر للنسخ")) { _, which ->
-                when (which) {
-                    0 -> paste()
-                    1 -> copy(screenLines().joinToString("\n"))
-                    else -> selectLines()
-                }
-            }.show()
+    private fun showClipMenu(x: Float, y: Float) {
+        val d = resources.displayMetrics.density
+        val bar = LinearLayout(context).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = GradientDrawable().apply { setColor(0xff2b2b2b.toInt()); cornerRadius = 8 * d }
+        }
+        val popup = PopupWindow(bar, -2, -2)
+        popup.isOutsideTouchable = true
+        popup.elevation = 6 * d
+        fun item(label: String, action: () -> Unit) {
+            bar.addView(TextView(context).apply {
+                text = label
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+                setOnClickListener { popup.dismiss(); action() }
+            })
+        }
+        item("لصق") { paste() }
+        item("نسخ") { copy(screenLines().joinToString("\n")) }
+        item("تحديد") { selectLines() }
+        val pos = IntArray(2)
+        getLocationInWindow(pos)
+        popup.showAtLocation(this, Gravity.NO_GRAVITY,
+            (pos[0] + x - 90 * d).toInt().coerceAtLeast(0),
+            (pos[1] + y - 56 * d).toInt().coerceAtLeast(0))
     }
 
     private fun selectLines() {
