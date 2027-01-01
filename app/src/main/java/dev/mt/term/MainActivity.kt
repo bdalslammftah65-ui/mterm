@@ -2,6 +2,8 @@ package dev.mt.term
 
 import android.app.*
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.*
 import android.provider.Settings
 import android.view.*
@@ -10,65 +12,131 @@ import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var term: TerminalView
-    private lateinit var bar: LinearLayout
-    private lateinit var keys: LinearLayout
-    private var ctrlKey: Button? = null
-    private var altKey: Button? = null
+    private var ctrlKey: TextView? = null
+    private var altKey: TextView? = null
     private var current = 0
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         term = TerminalView(this)
-        bar = LinearLayout(this)
-        keys = LinearLayout(this)
-        term.onModifiers = { mark(ctrlKey, "Ctrl", term.ctrl); mark(altKey, "Alt", term.alt) }
+        term.onModifiers = { mark(ctrlKey, term.ctrl); mark(altKey, term.alt) }
+
+        val menuBtn = TextView(this).apply {
+            text = "\u2630"
+            textSize = 18f
+            setTextColor(0x99ffffff.toInt())
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener { showMenu() }
+        }
+
+        val termBox = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(term, FrameLayout.LayoutParams(-1, -1))
+            addView(menuBtn, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        }
+
+        val row1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(keyText("ESC") { term.send("\u001b") })
+            addView(keyText("/") { term.send("/") })
+            addView(keyText("-") { term.send("-") })
+            addView(keyText("HOME") { term.send("\u001b[H") })
+            addView(keyIcon(R.drawable.ic_arrow_up) { term.arrow('A') })
+            addView(keyText("END") { term.send("\u001b[F") })
+            addView(keyText("PGUP") { term.send("\u001b[5~") })
+        }
+        val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(keyText("TAB") { term.send("\t") })
+            addView(keyText("CTRL") { term.ctrl = !term.ctrl }.also { ctrlKey = it })
+            addView(keyText("ALT") { term.alt = !term.alt }.also { altKey = it })
+            addView(keyIcon(R.drawable.ic_arrow_left) { term.arrow('D') })
+            addView(keyIcon(R.drawable.ic_arrow_down) { term.arrow('B') })
+            addView(keyIcon(R.drawable.ic_arrow_right) { term.arrow('C') })
+            addView(keyText("CLR") { term.clearLine() }.apply {
+                setTextColor(0xffff6b6b.toInt())
+                setOnLongClickListener { term.clearScreen(); true }
+            })
+        }
+
+        val keyBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(2), dp(2), dp(2), dp(4))
+            addView(row1, LinearLayout.LayoutParams(-1, dp(38)))
+            addView(row2, LinearLayout.LayoutParams(-1, dp(38)))
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            addView(HorizontalScrollView(context).apply { addView(bar) })
-            addView(term, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(HorizontalScrollView(context).apply { addView(keys) })
+            setBackgroundColor(Color.BLACK)
+            addView(termBox, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(keyBar, LinearLayout.LayoutParams(-1, -2))
             setOnApplyWindowInsetsListener { v, i ->
                 val r = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
                 v.setPadding(r.left, r.top, r.right, r.bottom); i
             }
         }
         setContentView(root)
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         term.onTick = ::diagnose
         term.post { if (Sessions.tabs.isEmpty()) newTab() else select(0) }
     }
 
-    override fun onResume() { super.onResume(); term.applyPrefs(); buildKeys() }
+    override fun onResume() { super.onResume(); term.applyPrefs() }
 
-    private fun mark(key: Button?, label: String, on: Boolean) {
-        key ?: return
-        key.text = if (on) "● $label" else label
-        key.backgroundTintList = if (on) android.content.res.ColorStateList.valueOf(0xffffb300.toInt()) else null
-        key.setTextColor(if (on) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-    }
-    private fun buildKeys() {
-        term.ctrl = false; term.alt = false
-        keys.removeAllViews(); ctrlKey = null; altKey = null
-        for (k in Prefs(this).keys.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
-            keys.addView(when (k) {
-                "CTRL" -> button("Ctrl") { term.ctrl = !term.ctrl }.also { ctrlKey = it }
-                "ALT" -> button("Alt") { term.alt = !term.alt }.also { altKey = it }
-                "ESC" -> button("Esc") { term.send("\u001b") }
-                "TAB" -> button("Tab") { term.send("\t") }
-                "UP" -> button("↑") { term.arrow('A') }
-                "DOWN" -> button("↓") { term.arrow('B') }
-                "RIGHT" -> button("→") { term.arrow('C') }
-                "LEFT" -> button("←") { term.arrow('D') }
-                else -> button(k) { term.send(k) }
-            })
-        }
-    }
-    private fun button(label: String, click: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = false; isFocusable = false; minWidth = 0; minimumWidth = 0
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun keyText(label: String, click: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 12f
+        gravity = Gravity.CENTER
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        setTextColor(0xffdddddd.toInt())
+        isFocusable = false
+        layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
         setOnClickListener { click() }
     }
+
+    private fun keyIcon(resId: Int, click: () -> Unit) = ImageButton(this).apply {
+        setImageResource(resId)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        background = null
+        isFocusable = false
+        layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+        setOnClickListener { click() }
+    }
+
+    private fun mark(key: TextView?, on: Boolean) {
+        key ?: return
+        key.setTextColor(if (on) 0xff00e676.toInt() else 0xffdddddd.toInt())
+        key.setBackgroundColor(if (on) 0xff1b2e22.toInt() else Color.TRANSPARENT)
+    }
+
+    private fun showMenu() {
+        val items = mutableListOf<String>()
+        Sessions.tabs.forEachIndexed { i, t -> items.add(if (i == current) "\u25cf ${t.name}" else t.name) }
+        val newIdx = items.size; items.add("+ جلسة جديدة")
+        val renameIdx = items.size; items.add("إعادة تسمية الجلسة")
+        val closeIdx = items.size; items.add("\u00d7 إغلاق الجلسة الحالية")
+        val settingsIdx = items.size; items.add("\u2699 الإعدادات والنسخ الاحتياطي")
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("تيرموس")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    newIdx -> newTab()
+                    renameIdx -> Sessions.tabs.getOrNull(current)?.let(::rename)
+                    closeIdx -> close()
+                    settingsIdx -> startActivity(Intent(this, SettingsActivity::class.java))
+                    else -> select(which)
+                }
+            }.show()
+    }
+
     private fun newTab() {
         val shell = Prefs(this).shell.takeIf { File(it).canExecute() } ?: Prefs.SHELL
         val h = NativeBridge.create(shell, filesDir.path, term.rows(), term.cols())
@@ -81,7 +149,6 @@ class MainActivity : Activity() {
         current = i.coerceIn(0, Sessions.tabs.lastIndex)
         term.handle = Sessions.tabs[current].handle
         term.requestFocus()
-        renderTabs()
     }
     private fun close() {
         if (Sessions.tabs.isEmpty()) return
@@ -91,22 +158,11 @@ class MainActivity : Activity() {
         if (Sessions.tabs.isEmpty()) { stopService(Intent(this, TerminalService::class.java)); finish() }
         else { select(current); updateService() }
     }
-    private fun renderTabs() {
-        bar.removeAllViews()
-        Sessions.tabs.forEachIndexed { i, t ->
-            bar.addView(button(if (i == current) "● ${t.name}" else t.name) { select(i) }.apply {
-                setOnLongClickListener { rename(t); true }
-            })
-        }
-        bar.addView(button("+") { newTab() })
-        bar.addView(button("×") { close() })
-        bar.addView(button("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) })
-    }
     private fun updateService() { startForegroundService(Intent(this, TerminalService::class.java)) }
     private fun rename(t: Tab) {
         val input = EditText(this).apply { setText(t.name) }
-        AlertDialog.Builder(this).setTitle("اسم التبويب").setView(input)
-            .setPositiveButton("حفظ") { _, _ -> t.name = input.text.toString(); renderTabs(); updateService() }.show()
+        AlertDialog.Builder(this).setTitle("اسم الجلسة").setView(input)
+            .setPositiveButton("حفظ") { _, _ -> t.name = input.text.toString(); updateService() }.show()
     }
     private fun diagnose() {
         val t = Sessions.tabs.getOrNull(current) ?: return
