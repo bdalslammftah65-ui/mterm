@@ -22,14 +22,14 @@ class Prefs(c: Context) {
         get() = sp.getBoolean("awake", false)
         set(v) = sp.edit().putBoolean("awake", v).apply()
     var keys: String
-        get() = sp.getString("keys", KEYS) ?: KEYS
-        set(v) = sp.edit().putString("keys", v.trim().ifEmpty { KEYS }).apply()
+        get() = sp.getString("bar_keys", KEYS) ?: KEYS
+        set(v) = sp.edit().putString("bar_keys", v.trim().ifEmpty { KEYS }).apply()
 
     fun reset() = sp.edit().clear().apply()
 
     fun toJson(): String = JSONObject()
         .put("theme", themeIndex).put("font", fontSize.toDouble())
-        .put("shell", shell).put("awake", keepScreenOn).put("keys", keys).toString()
+        .put("shell", shell).put("awake", keepScreenOn).put("bar_keys", keys).toString()
 
     fun fromJson(text: String) {
         val j = JSONObject(text)
@@ -37,12 +37,12 @@ class Prefs(c: Context) {
         fontSize = j.optDouble("font", 14.0).toFloat()
         shell = j.optString("shell", SHELL)
         keepScreenOn = j.optBoolean("awake", false)
-        keys = j.optString("keys", KEYS)
+        keys = j.optString("bar_keys", KEYS)
     }
 
     companion object {
         const val SHELL = "/system/bin/sh"
-        const val KEYS = "ESC CTRL ALT TAB LEFT UP DOWN RIGHT | ~ / - $"
+        const val KEYS = "ESC / - HOME UP END PGUP TAB CTRL ALT LEFT DOWN RIGHT CLR"
         val THEMES = listOf(
             Theme("Dark", 0xff101010.toInt(), 0xffdddddd.toInt(), 0xffaaaaaa.toInt()),
             Theme("OLED Black", 0xff000000.toInt(), 0xffdddddd.toInt(), 0xffaaaaaa.toInt()),
