@@ -5,6 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, atomic::{AtomicBool, AtomicI32, AtomicU3
 use std::thread::JoinHandle;
 
 pub const RUNNING: i32 = i32::MIN;
+const MAX_OUT: usize = 256 * 1024;
+const READ_BUF: usize = 64 * 1024;
+
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
 pub struct Shared {
@@ -21,6 +24,9 @@ fn flush(fd: i32, out: &mut Vec<u8>) {
         if n <= 0 { break; }
         out.drain(..n as usize);
     }
+    if out.is_empty() && out.capacity() > 64 * 1024 {
+        out.shrink_to_fit();
+    }
 }
 
 impl Session {
@@ -29,14 +35,10 @@ impl Session {
         let c = |s: String| CString::new(s).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
         let shell = c(shell.into())?;
         let dir = c(home.into())?;
-        let rc = format!("{home}/.mkshrc");
-        if !std::path::Path::new(&rc).exists() {
-            std::fs::write(&rc, "p=\\~\nPS1='${PWD/#$HOME/$p} $ '\n")?;
-        }
         let env = [c("TERM=xterm-256color".into())?, c("COLORTERM=truecolor".into())?,
             c(format!("HOME={home}"))?, c(format!("TMPDIR={home}"))?, c("LANG=en_US.UTF-8".into())?,
             c("PATH=/system/bin:/system/xbin".into())?, c("ANDROID_ROOT=/system".into())?,
-            c("ANDROID_DATA=/data".into())?, c(format!("ENV={rc}"))?];
+            c("ANDROID_DATA=/data".into())?];
         let mut envp: Vec<*const libc::c_char> = env.iter().map(|s| s.as_ptr()).collect();
         envp.push(std::ptr::null());
         let argv = [shell.as_ptr(), std::ptr::null()];
@@ -85,7 +87,7 @@ impl Session {
     }
     pub fn write(&self, data: &[u8]) {
         let mut out = lock(&self.shared.out);
-        if out.len() < 1 << 20 { out.extend_from_slice(data); }
+        if out.len() < MAX_OUT { out.extend_from_slice(data); }
         flush(self.fd, &mut out);
     }
     pub fn resize(&self, rows: u16, cols: u16) {
@@ -108,7 +110,7 @@ fn set_size(fd: i32, rows: u16, cols: u16) {
 }
 fn read_loop(fd: i32, pid: i32, s: &Shared) {
     let mut parser = vte::Parser::new();
-    let mut buf = [0u8; 8192];
+    let mut buf = vec![0u8; READ_BUF];
     let mut status = 0;
     let mut dead = false;
     loop {
@@ -130,7 +132,7 @@ fn read_loop(fd: i32, pid: i32, s: &Shared) {
                 for &b in &buf[..n as usize] { parser.advance(&mut *t, b); }
                 std::mem::take(&mut t.reply)
             };
-            lock(&s.out).extend(reply);
+            if !reply.is_empty() { lock(&s.out).extend(reply); }
             s.generation.fetch_add(1, SeqCst);
         }
         flush(fd, &mut lock(&s.out));
