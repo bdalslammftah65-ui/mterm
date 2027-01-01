@@ -4,13 +4,13 @@ use vte::{Params, Perform};
 #[derive(Clone, Copy)]
 pub struct Cell { pub c: char, pub fg: u32, pub bg: u32, pub inv: bool }
 const BLANK: Cell = Cell { c: ' ', fg: 0, bg: 0, inv: false };
-const HISTORY: usize = 3000;
+const HISTORY: usize = 1000;
 
 pub struct Term {
     pub rows: usize, pub cols: usize, pub x: usize, pub y: usize,
-    pub screen: Vec<Vec<Cell>>, pub history: VecDeque<Vec<Cell>>,
+    pub screen: VecDeque<Vec<Cell>>, pub history: VecDeque<Vec<Cell>>,
     pub reply: Vec<u8>, pub app_cursor: bool, pen: Cell, top: usize, bot: usize,
-    saved: (usize, usize), alt: Option<(Vec<Vec<Cell>>, usize, usize)>,
+    saved: (usize, usize), alt: Option<(VecDeque<Vec<Cell>>, usize, usize)>,
 }
 
 fn indexed(n: u16) -> u32 {
@@ -31,21 +31,28 @@ fn indexed(n: u16) -> u32 {
 
 impl Term {
     pub fn new(rows: usize, cols: usize) -> Self {
-        Term { rows, cols, x: 0, y: 0, screen: vec![vec![BLANK; cols]; rows], history: VecDeque::new(),
-            reply: Vec::new(), app_cursor: false, pen: BLANK, top: 0, bot: rows - 1, saved: (0, 0), alt: None }
+        let mut screen = VecDeque::with_capacity(rows);
+        for _ in 0..rows { screen.push_back(vec![BLANK; cols]); }
+        Term {
+            rows, cols, x: 0, y: 0, screen, history: VecDeque::new(),
+            reply: Vec::new(), app_cursor: false, pen: BLANK,
+            top: 0, bot: rows - 1, saved: (0, 0), alt: None,
+        }
     }
     pub fn resize(&mut self, rows: usize, cols: usize) {
         while self.screen.len() > rows {
             if self.y >= rows {
-                let l = self.screen.remove(0);
-                if self.alt.is_none() { self.push_history(l); }
+                if let Some(l) = self.screen.pop_front() {
+                    if self.alt.is_none() { self.push_history(l); }
+                }
                 self.y -= 1;
-            } else { self.screen.pop(); }
+            } else { self.screen.pop_back(); }
         }
-        self.screen.resize(rows, vec![BLANK; cols]);
+        while self.screen.len() < rows { self.screen.push_back(vec![BLANK; cols]); }
         for l in &mut self.screen { l.resize(cols, BLANK); }
         if let Some((s, _, _)) = &mut self.alt {
-            s.resize(rows, vec![BLANK; cols]);
+            while s.len() > rows { s.pop_back(); }
+            while s.len() < rows { s.push_back(vec![BLANK; cols]); }
             for l in s { l.resize(cols, BLANK); }
         }
         self.rows = rows; self.cols = cols; self.top = 0; self.bot = rows - 1;
@@ -55,20 +62,46 @@ impl Term {
         if self.history.len() == HISTORY { self.history.pop_front(); }
         self.history.push_back(l);
     }
+    fn reset_row(row: &mut Vec<Cell>, cols: usize, blank: Cell) {
+        if row.len() != cols { row.resize(cols, blank); }
+        row.fill(blank);
+    }
     fn blank(&self) -> Cell { Cell { bg: self.pen.bg, ..BLANK } }
     fn scroll_up(&mut self, from: usize, n: usize) {
+        let blank = self.blank();
+        let cols = self.cols;
+        let full = from == 0 && self.bot + 1 == self.rows;
         for _ in 0..n.min(self.rows) {
-            let l = self.screen.remove(from);
-            if from == 0 && self.alt.is_none() { self.push_history(l); }
-            let b = vec![self.blank(); self.cols];
-            self.screen.insert(self.bot, b);
+            if full {
+                let mut l = self.screen.pop_front().unwrap_or_else(|| vec![blank; cols]);
+                if self.alt.is_none() {
+                    if self.history.len() >= HISTORY {
+                        let mut recycled = self.history.pop_front().unwrap_or_else(|| vec![blank; cols]);
+                        self.history.push_back(l);
+                        Self::reset_row(&mut recycled, cols, blank);
+                        self.screen.push_back(recycled);
+                    } else {
+                        self.history.push_back(l);
+                        self.screen.push_back(vec![blank; cols]);
+                    }
+                } else {
+                    Self::reset_row(&mut l, cols, blank);
+                    self.screen.push_back(l);
+                }
+            } else if let Some(mut l) = self.screen.remove(from) {
+                Self::reset_row(&mut l, cols, blank);
+                self.screen.insert(self.bot, l);
+            }
         }
     }
     fn scroll_down(&mut self, from: usize, n: usize) {
+        let blank = self.blank();
+        let cols = self.cols;
         for _ in 0..n.min(self.rows) {
-            self.screen.remove(self.bot);
-            let b = vec![self.blank(); self.cols];
-            self.screen.insert(from, b);
+            if let Some(mut l) = self.screen.remove(self.bot) {
+                Self::reset_row(&mut l, cols, blank);
+                self.screen.insert(from, l);
+            }
         }
     }
     fn linefeed(&mut self) {
@@ -112,7 +145,8 @@ impl Term {
     }
     fn set_alt(&mut self, on: bool) {
         if on && self.alt.is_none() {
-            let blank = vec![vec![BLANK; self.cols]; self.rows];
+            let mut blank = VecDeque::with_capacity(self.rows);
+            for _ in 0..self.rows { blank.push_back(vec![BLANK; self.cols]); }
             self.alt = Some((std::mem::replace(&mut self.screen, blank), self.x, self.y));
         } else if !on {
             if let Some((s, x, y)) = self.alt.take() {
@@ -166,7 +200,7 @@ impl Perform for Term {
                 for r in a..b { self.erase(r, 0, w) }
                 if raw == 0 { self.erase(self.y, self.x, w) }
                 if raw == 1 { self.erase(self.y, 0, self.x + 1) }
-                if raw == 3 { self.history.clear() }
+                if raw == 3 { self.history.clear(); self.history.shrink_to_fit(); }
             }
             'K' => match raw {
                 0 => self.erase(self.y, self.x, w),
@@ -178,10 +212,12 @@ impl Perform for Term {
             'X' => self.erase(self.y, self.x, self.x + n),
             'L' if self.y >= self.top && self.y <= self.bot => self.scroll_down(self.y, n),
             'M' if self.y >= self.top && self.y <= self.bot => {
+                let blank = self.blank();
                 for _ in 0..n.min(h) {
-                    self.screen.remove(self.y);
-                    let b = vec![self.blank(); w];
-                    self.screen.insert(self.bot, b);
+                    if let Some(mut l) = self.screen.remove(self.y) {
+                        Self::reset_row(&mut l, w, blank);
+                        self.screen.insert(self.bot, l);
+                    }
                 }
             }
             'S' => self.scroll_up(self.top, n),
