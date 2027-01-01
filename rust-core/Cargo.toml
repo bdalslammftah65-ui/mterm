@@ -9,5 +9,8 @@ libc = "0.2"
 jni = "0.21"
 vte = "0.13"
 [profile.release]
+opt-level = "s"
 lto = true
+codegen-units = 1
+panic = "abort"
 strip = true
