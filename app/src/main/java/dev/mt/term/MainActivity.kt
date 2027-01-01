@@ -127,15 +127,16 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
+        val t = Strings.of(this)
         val items = mutableListOf<String>()
-        Sessions.tabs.forEachIndexed { i, t -> items.add(if (i == current) "\u25cf ${t.name}" else t.name) }
-        val newIdx = items.size; items.add("+ جلسة جديدة")
-        val renameIdx = items.size; items.add("إعادة تسمية الجلسة")
-        val closeIdx = items.size; items.add("\u00d7 إغلاق الجلسة الحالية")
-        val settingsIdx = items.size; items.add("\u2699 الإعدادات والنسخ الاحتياطي")
+        Sessions.tabs.forEachIndexed { i, tab -> items.add(if (i == current) "\u25cf ${tab.name}" else tab.name) }
+        val newIdx = items.size; items.add(t.newSession)
+        val renameIdx = items.size; items.add(t.renameSession)
+        val closeIdx = items.size; items.add(t.closeSession)
+        val settingsIdx = items.size; items.add(t.openSettings)
 
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("تيرموس")
+            .setTitle(t.appName)
             .setItems(items.toTypedArray()) { _, which ->
                 when (which) {
                     newIdx -> newTab()
@@ -150,7 +151,7 @@ class MainActivity : Activity() {
     private fun newTab() {
         val shell = Prefs(this).shell.takeIf { File(it).canExecute() } ?: Prefs.SHELL
         val h = NativeBridge.create(shell, filesDir.path, term.rows(), term.cols())
-        if (h == 0L) { Toast.makeText(this, "تعذر فتح PTY", Toast.LENGTH_LONG).show(); return }
+        if (h == 0L) { Toast.makeText(this, Strings.of(this).ptyFail, Toast.LENGTH_LONG).show(); return }
         Sessions.tabs.add(Tab(h, "sh ${Sessions.tabs.size + 1}"))
         select(Sessions.tabs.lastIndex)
         updateService()
@@ -162,31 +163,34 @@ class MainActivity : Activity() {
     }
     private fun close() {
         if (Sessions.tabs.isEmpty()) return
-        val t = Sessions.tabs.removeAt(current)
+        val tab = Sessions.tabs.removeAt(current)
         term.handle = 0
-        NativeBridge.destroy(t.handle)
+        NativeBridge.destroy(tab.handle)
         if (Sessions.tabs.isEmpty()) { stopService(Intent(this, TerminalService::class.java)); finish() }
         else { select(current); updateService() }
     }
     private fun updateService() { startForegroundService(Intent(this, TerminalService::class.java)) }
-    private fun rename(t: Tab) {
-        val input = EditText(this).apply { setText(t.name) }
-        AlertDialog.Builder(this).setTitle("اسم الجلسة").setView(input)
-            .setPositiveButton("حفظ") { _, _ -> t.name = input.text.toString(); updateService() }.show()
+    private fun rename(tab: Tab) {
+        val t = Strings.of(this)
+        val input = EditText(this).apply { setText(tab.name) }
+        AlertDialog.Builder(this).setTitle(t.sessionNameTitle).setView(input)
+            .setPositiveButton(t.saveBtn) { _, _ -> tab.name = input.text.toString(); updateService() }.show()
     }
     private fun diagnose() {
-        val t = Sessions.tabs.getOrNull(current) ?: return
-        val code = NativeBridge.exitCode(t.handle)
-        if (code == Int.MIN_VALUE || t.reported || isFinishing) return
-        t.reported = true
-        val msg = if (code == -9)
-            "أُنهيت العملية بإشارة SIGKILL (9). الأسباب المحتملة: Phantom Process Killer، أو توفير البطارية، أو نقص الذاكرة، أو أمر kill يدوي. " +
-            "استثنِ التطبيق من توفير البطارية، وفي أندرويد 14+ فعّل من خيارات المطور «تعطيل قيود العمليات الفرعية» إن وُجد."
-        else if (code < 0) "انتهت العملية بالإشارة ${-code}." else "انتهت العملية برمز $code."
-        val d = AlertDialog.Builder(this).setTitle(t.name).setMessage(msg).setPositiveButton("حسناً", null)
+        val tab = Sessions.tabs.getOrNull(current) ?: return
+        val code = NativeBridge.exitCode(tab.handle)
+        if (code == Int.MIN_VALUE || tab.reported || isFinishing) return
+        tab.reported = true
+        val t = Strings.of(this)
+        val msg = when {
+            code == -9 -> t.sigkillMsg
+            code < 0 -> t.signalFmt.format(-code)
+            else -> t.exitCodeFmt.format(code)
+        }
+        val d = AlertDialog.Builder(this).setTitle(tab.name).setMessage(msg).setPositiveButton(t.okBtn, null)
         if (code == -9) {
-            d.setNeutralButton("البطارية") { _, _ -> open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) }
-            d.setNegativeButton("خيارات المطور") { _, _ -> open(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
+            d.setNeutralButton(t.batteryBtn) { _, _ -> open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) }
+            d.setNegativeButton(t.devOptsBtn) { _, _ -> open(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
         }
         d.show()
     }
