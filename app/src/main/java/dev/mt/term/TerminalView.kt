@@ -22,6 +22,9 @@ class TerminalView(c: Context) : View(c) {
     private var dy = 0f
     private var frame = IntArray(8192)
     private var chars = CharArray(256)
+    private var src = IntArray(256)
+    // عدد أشكال كل حرف من U+0621 إلى U+064A
+    private val forms = "12222424244444222244444444" + "000000" + "4444444224"
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         textSize = 13 * resources.displayMetrics.scaledDensity
@@ -96,6 +99,33 @@ class TerminalView(c: Context) : View(c) {
     private fun fit() { if (handle != 0L && width > 0) NativeBridge.resize(handle, rows(), cols()) }
     override fun onTouchEvent(e: MotionEvent): Boolean { zoom.onTouchEvent(e); if (!zoom.isInProgress) gestures.onTouchEvent(e); return true }
 
+    private fun isRtl(cp: Int) = cp in 0x0621..0x065F || cp == 0x060C || cp == 0x061B || cp == 0x061F
+    private fun formCount(cp: Int) = if (cp in 0x0621..0x064A) forms[cp - 0x0621] - '0' else 0
+    private fun joinsNext(cp: Int) = cp == 0x0640 || formCount(cp) == 4
+    private fun joinsPrev(cp: Int) = cp == 0x0640 || formCount(cp) >= 2
+
+    private fun drawArabic(g: Canvas, cp: Int, prev: Int, next: Int, x: Float, y: Float) {
+        val jp = joinsPrev(cp) && joinsNext(prev)
+        val jn = joinsNext(cp) && joinsPrev(next)
+        var glyph = cp
+        if (formCount(cp) > 0) {
+            glyph = 0xFE80
+            for (i in 0 until cp - 0x0621) glyph += forms[i] - '0'
+            glyph += if (jp && jn) 3 else if (jn) 2 else if (jp) 1 else 0
+        }
+        chars[0] = glyph.toChar()
+        val w = p.measureText(chars, 0, 1).coerceAtLeast(1f)
+        val scale = if (jp && jn) cw / w else minOf(cw / w, 1f)
+        val left = when {
+            jp -> x + cw - w * scale
+            jn -> x
+            else -> x + (cw - w * scale) / 2
+        }
+        p.textScaleX = scale
+        g.drawText(chars, 0, 1, left, y, p)
+        p.textScaleX = 1f
+    }
+
     override fun onDraw(g: Canvas) {
         g.drawColor(theme.bg)
         if (handle == 0L) return
@@ -106,24 +136,44 @@ class TerminalView(c: Context) : View(c) {
         val rows = s[0]; val cols = s[1]; val curRow = s[2]; val curCol = s[3]
         history = s[4]
         if (chars.size < cols * 2) chars = CharArray(cols * 2)
+        if (src.size < cols) src = IntArray(cols)
         val ox = paddingLeft.toFloat()
         val oy = paddingTop.toFloat()
         for (r in 0 until rows) {
             val row = 5 + r * cols * 3
             val y = oy + r * ch
+            fun code(i: Int) = if (i in 0 until cols) s[row + i * 3] else 0
+
+            // src[العمود المرئي] = العمود الأصلي (نعكس المقاطع العربية)
+            for (i in 0 until cols) src[i] = i
+            var a = 0
+            while (a < cols) {
+                if (!isRtl(code(a))) { a++; continue }
+                var end = a + 1
+                var i = a + 1
+                while (i < cols && (isRtl(code(i)) || code(i) == 32)) {
+                    if (isRtl(code(i))) end = i + 1
+                    i++
+                }
+                if (r == curRow && curCol in end until cols && (end until curCol).all { code(it) == 32 }) end = curCol + 1
+                for (k in a until end) src[k] = a + end - 1 - k
+                a = end
+            }
+
             var start = 0
             var color = 0
-            for (col in 0..cols) {
+            for (v in 0..cols) {
                 val bg = when {
-                    col == cols -> 0
-                    r == curRow && col == curCol -> theme.cursor
-                    else -> s[row + col * 3 + 2]
+                    v == cols -> 0
+                    r == curRow && src[v] == curCol -> Color.WHITE
+                    else -> s[row + src[v] * 3 + 2]
                 }
                 if (bg != color) {
-                    if (color != 0) { p.color = color; g.drawRect(ox + start * cw, y, ox + col * cw, y + ch, p) }
-                    start = col; color = bg
+                    if (color != 0) { p.color = color; g.drawRect(ox + start * cw, y, ox + v * cw, y + ch, p) }
+                    start = v; color = bg
                 }
             }
+
             var len = 0
             var runStart = 0
             var runColor = 0
@@ -131,22 +181,27 @@ class TerminalView(c: Context) : View(c) {
                 if (len > 0) { p.color = runColor; g.drawText(chars, 0, len, ox + runStart * cw, y + base, p) }
                 len = 0
             }
-            for (col in 0 until cols) {
-                val cp = s[row + col * 3]
-                var fg = s[row + col * 3 + 1]
+            for (v in 0 until cols) {
+                val l = src[v]
+                val cp = code(l)
+                var fg = s[row + l * 3 + 1]
                 if (fg == 0) fg = theme.fg
-                if (r == curRow && col == curCol) fg = theme.bg
+                if (r == curRow && l == curCol) fg = Color.BLACK
                 if (cp == 32) {
                     if (len > 0) chars[len++] = ' '
                 } else if (cp in 33..126) {
                     if (len > 0 && fg != runColor) flushRun()
-                    if (len == 0) { runStart = col; runColor = fg }
+                    if (len == 0) { runStart = v; runColor = fg }
                     chars[len++] = cp.toChar()
                 } else {
                     flushRun()
-                    val count = Character.toChars(cp, chars, 0)
                     p.color = fg
-                    g.drawText(chars, 0, count, ox + col * cw, y + base, p)
+                    if (isRtl(cp)) {
+                        drawArabic(g, cp, code(l - 1), code(l + 1), ox + v * cw, y + base)
+                    } else {
+                        val units = Character.toChars(cp, chars, 0)
+                        g.drawText(chars, 0, units, ox + v * cw, y + base, p)
+                    }
                 }
             }
             flushRun()
