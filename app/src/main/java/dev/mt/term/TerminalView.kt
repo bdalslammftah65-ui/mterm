@@ -24,10 +24,8 @@ class TerminalView(c: Context) : View(c) {
     private var last = -1
     private var dy = 0f
     private var frame = IntArray(8192)
-    private var chars = CharArray(256)
+    private var chars = CharArray(512)
     private var src = IntArray(256)
-    // عدد أشكال كل حرف من U+0621 إلى U+064A
-    private val forms = "12222424244444222244444444" + "000000" + "4444444224"
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         typeface = runCatching { Typeface.createFromFile("/system/fonts/DroidSansMono.ttf") }.getOrDefault(Typeface.MONOSPACE)
         textSize = 13 * resources.displayMetrics.scaledDensity
@@ -119,10 +117,12 @@ class TerminalView(c: Context) : View(c) {
         }.dropLastWhile { it.isEmpty() }
     }
 
+    private fun isAr() = Strings.of(context).isArabic
+
     private fun copy(text: String) {
         context.getSystemService(ClipboardManager::class.java)
             .setPrimaryClip(ClipData.newPlainText("terminal", text))
-        Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, if (isAr()) "تم النسخ" else "Copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun paste() {
@@ -132,9 +132,10 @@ class TerminalView(c: Context) : View(c) {
     }
 
     private fun showClipMenu(x: Float, y: Float) {
+        val ar = isAr()
         val d = resources.displayMetrics.density
         val bar = LinearLayout(context).apply {
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            layoutDirection = if (ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             background = GradientDrawable().apply { setColor(0xff2b2b2b.toInt()); cornerRadius = 8 * d }
         }
         val popup = PopupWindow(bar, -2, -2)
@@ -149,9 +150,9 @@ class TerminalView(c: Context) : View(c) {
                 setOnClickListener { popup.dismiss(); action() }
             })
         }
-        item("لصق") { paste() }
-        item("نسخ") { copy(screenLines().joinToString("\n")) }
-        item("تحديد") { selectLines() }
+        item(if (ar) "لصق" else "Paste") { paste() }
+        item(if (ar) "نسخ" else "Copy") { copy(screenLines().joinToString("\n")) }
+        item(if (ar) "تحديد" else "Select") { selectLines() }
         val pos = IntArray(2)
         getLocationInWindow(pos)
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
@@ -160,43 +161,37 @@ class TerminalView(c: Context) : View(c) {
     }
 
     private fun selectLines() {
+        val ar = isAr()
         val lines = screenLines()
         val checked = BooleanArray(lines.size)
         AlertDialog.Builder(context)
             .setMultiChoiceItems(lines.toTypedArray(), checked) { _, i, on -> checked[i] = on }
-            .setPositiveButton("نسخ") { _, _ ->
+            .setPositiveButton(if (ar) "نسخ" else "Copy") { _, _ ->
                 val text = lines.filterIndexed { i, _ -> checked[i] }.joinToString("\n")
                 if (text.isNotEmpty()) copy(text)
             }
-            .setNegativeButton("إلغاء", null)
+            .setNegativeButton(if (ar) "إلغاء" else "Cancel", null)
             .show()
     }
 
-    private fun isRtl(cp: Int) = cp in 0x0621..0x065F || cp == 0x060C || cp == 0x061B || cp == 0x061F
-    private fun formCount(cp: Int) = if (cp in 0x0621..0x064A) forms[cp - 0x0621] - '0' else 0
-    private fun joinsNext(cp: Int) = cp == 0x0640 || formCount(cp) == 4
-    private fun joinsPrev(cp: Int) = cp == 0x0640 || formCount(cp) >= 2
+    // الأرقام العربية تُستثنى لأنها تُكتب من اليسار لليمين
+    private fun isRtl(cp: Int) =
+        (cp in 0x0600..0x06FF || cp in 0x0750..0x077F || cp in 0x08A0..0x08FF) &&
+        cp !in 0x0660..0x0669 && cp !in 0x06F0..0x06F9
 
-    private fun drawArabic(g: Canvas, cp: Int, prev: Int, next: Int, x: Float, y: Float) {
-        val jp = joinsPrev(cp) && joinsNext(prev)
-        val jn = joinsNext(cp) && joinsPrev(next)
-        var glyph = cp
-        if (formCount(cp) > 0) {
-            glyph = 0xFE80
-            for (i in 0 until cp - 0x0621) glyph += forms[i] - '0'
-            glyph += if (jp && jn) 3 else if (jn) 2 else if (jp) 1 else 0
-        }
-        chars[0] = glyph.toChar()
-        val w = p.measureText(chars, 0, 1).coerceAtLeast(1f)
-        val scale = if (jp && jn) cw / w else minOf(cw / w, 1f)
-        val left = when {
-            jp -> x + cw - w * scale
-            jn -> x
-            else -> x + (cw - w * scale) / 2
-        }
+    private fun ensureChars(need: Int) {
+        if (chars.size < need) chars = CharArray(need * 2)
+    }
+
+    private fun drawArabicRun(g: Canvas, len: Int, boxLeft: Float, boxWidth: Float, y: Float) {
+        p.fontFeatureSettings = null
+        val w = p.measureText(chars, 0, len).coerceAtLeast(1f)
+        val scale = (boxWidth / w).coerceAtMost(1.25f)
         p.textScaleX = scale
-        g.drawText(chars, 0, 1, left, y, p)
+        val drawX = boxLeft + boxWidth - w * scale
+        g.drawTextRun(chars, 0, len, 0, len, drawX, y, true, p)
         p.textScaleX = 1f
+        p.fontFeatureSettings = "'liga' off"
     }
 
     private fun drawCell(g: Canvas, cp: Int, x: Float, y: Float) {
@@ -217,14 +212,21 @@ class TerminalView(c: Context) : View(c) {
         val rows = s[0]; val cols = s[1]; val curRow = s[2]; val curCol = s[3]
         history = s[4]
         if (src.size < cols) src = IntArray(cols)
+        ensureChars(cols * 2)
         val ox = paddingLeft.toFloat()
         val oy = paddingTop.toFloat()
+
         for (r in 0 until rows) {
             val row = 5 + r * cols * 3
             val y = oy + r * ch
             fun code(i: Int) = if (i in 0 until cols) s[row + i * 3] else 0
+            fun textColor(i: Int): Int {
+                val fg = s[row + i * 3 + 1]
+                return if (fg == 0) theme.fg else fg
+            }
+            fun fgOf(i: Int) = if (r == curRow && i == curCol) Color.BLACK else textColor(i)
 
-            // src[العمود المرئي] = العمود الأصلي (نعكس المقاطع العربية)
+            // حساب خريطة الأعمدة (عكس المقاطع العربية للمؤشر والخلفيات)
             for (i in 0 until cols) src[i] = i
             var a = 0
             while (a < cols) {
@@ -240,6 +242,7 @@ class TerminalView(c: Context) : View(c) {
                 a = end
             }
 
+            // رسم الخلفيات والمؤشر في مستطيلات مدمجة
             var start = 0
             var color = 0
             for (v in 0..cols) {
@@ -254,16 +257,64 @@ class TerminalView(c: Context) : View(c) {
                 }
             }
 
-            for (v in 0 until cols) {
-                val l = src[v]
-                val cp = code(l)
-                if (cp == 32 || cp == 0) continue
-                var fg = s[row + l * 3 + 1]
-                if (fg == 0) fg = theme.fg
-                if (r == curRow && l == curCol) fg = Color.BLACK
-                p.color = fg
-                if (isRtl(cp)) drawArabic(g, cp, code(l - 1), code(l + 1), ox + v * cw, y + base)
-                else drawCell(g, cp, ox + v * cw, y + base)
+            // رسم النصوص: العربية كمقطع واحد، وASCII مدمجاً
+            var v = 0
+            while (v < cols) {
+                val l0 = src[v]
+                val cp0 = code(l0)
+                if (cp0 == 32 || cp0 == 0) { v++; continue }
+
+                if (isRtl(cp0)) {
+                    var vEnd = v + 1
+                    while (vEnd < cols) {
+                        val cpn = code(src[vEnd])
+                        if (isRtl(cpn) || (cpn == 32 && vEnd + 1 < cols && isRtl(code(src[vEnd + 1])))) {
+                            vEnd++
+                        } else break
+                    }
+                    val lo = (v until vEnd).minOf { src[it] }
+                    val hi = (v until vEnd).maxOf { src[it] }
+                    var len = 0
+                    for (idx in lo..hi) {
+                        val cp = code(idx)
+                        if (cp != 0) len += Character.toChars(cp, chars, len)
+                    }
+                    val left = ox + v * cw
+                    val width = (vEnd - v) * cw
+                    p.color = textColor(l0)
+                    drawArabicRun(g, len, left, width, y + base)
+                    // إعادة رسم الجزء الواقع تحت المؤشر بالأسود
+                    val cursorAt = (v until vEnd).firstOrNull { r == curRow && src[it] == curCol }
+                    if (cursorAt != null) {
+                        g.save()
+                        g.clipRect(ox + cursorAt * cw, y, ox + (cursorAt + 1) * cw, y + ch)
+                        p.color = Color.BLACK
+                        drawArabicRun(g, len, left, width, y + base)
+                        g.restore()
+                    }
+                    v = vEnd
+                } else if (cp0 in 33..126) {
+                    val fg = fgOf(l0)
+                    val runStart = v
+                    var len = 0
+                    while (v < cols) {
+                        val ln = src[v]
+                        val cpn = code(ln)
+                        if (cpn == 32) {
+                            chars[len++] = ' '
+                            v++
+                        } else if (cpn in 33..126 && fgOf(ln) == fg) {
+                            chars[len++] = cpn.toChar()
+                            v++
+                        } else break
+                    }
+                    p.color = fg
+                    g.drawText(chars, 0, len, ox + runStart * cw, y + base, p)
+                } else {
+                    p.color = fgOf(l0)
+                    drawCell(g, cp0, ox + v * cw, y + base)
+                    v++
+                }
             }
         }
     }
