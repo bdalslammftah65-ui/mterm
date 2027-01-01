@@ -3,9 +3,14 @@ name: Build Termus APK
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      VERSION_CODE: ${{ github.run_number }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -41,11 +46,25 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Build Direct Debug APK
-        run: gradle :app:assembleDirectDebug
+      - name: Build Direct Release APK
+        run: gradle :app:assembleDirectRelease
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: termus-direct-debug
-          path: app/build/outputs/apk/direct/debug/*.apk
+      - name: Sign APK
+        env:
+          KS_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          echo "$KS_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          "$TOOLS/zipalign" -P 16 -f 4 app/build/outputs/apk/direct/release/*-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias mtkey \
+            --ks-pass env:KS_PASS --key-pass env:KS_PASS \
+            --out "termus-0.1.$VERSION_CODE.apk" "$RUNNER_TEMP/aligned.apk"
+          rm "$RUNNER_TEMP/release.jks"
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.$VERSION_CODE" "termus-0.1.$VERSION_CODE.apk" \
+            --target "$GITHUB_SHA" --title "Termus 0.1.$VERSION_CODE" --generate-notes
