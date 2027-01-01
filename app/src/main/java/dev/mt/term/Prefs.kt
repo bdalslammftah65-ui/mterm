@@ -8,6 +8,9 @@ class Theme(val name: String, val bg: Int, val fg: Int, val cursor: Int)
 class Prefs(c: Context) {
     private val sp = c.applicationContext.getSharedPreferences("mterm", Context.MODE_PRIVATE)
 
+    var lang: String
+        get() = sp.getString("lang", "system") ?: "system"
+        set(v) = sp.edit().putString("lang", v).apply()
     var themeIndex: Int
         get() = sp.getInt("theme", 0).coerceIn(0, THEMES.lastIndex)
         set(v) = sp.edit().putInt("theme", v).apply()
@@ -28,11 +31,13 @@ class Prefs(c: Context) {
     fun reset() = sp.edit().clear().apply()
 
     fun toJson(): String = JSONObject()
+        .put("lang", lang)
         .put("theme", themeIndex).put("font", fontSize.toDouble())
         .put("shell", shell).put("awake", keepScreenOn).put("bar_keys", keys).toString()
 
     fun fromJson(text: String) {
         val j = JSONObject(text)
+        lang = j.optString("lang", "system")
         themeIndex = j.optInt("theme", 0)
         fontSize = j.optDouble("font", 14.0).toFloat()
         shell = j.optString("shell", SHELL)
@@ -43,6 +48,7 @@ class Prefs(c: Context) {
     companion object {
         const val SHELL = "/system/bin/sh"
         const val KEYS = "ESC / - HOME UP END PGUP TAB CTRL ALT LEFT DOWN RIGHT CLR"
+        val LANGS = listOf("system", "ar", "en")
         val THEMES = listOf(
             Theme("Dark", 0xff101010.toInt(), 0xffdddddd.toInt(), 0xffaaaaaa.toInt()),
             Theme("OLED Black", 0xff000000.toInt(), 0xffdddddd.toInt(), 0xffaaaaaa.toInt()),
