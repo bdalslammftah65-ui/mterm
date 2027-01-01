@@ -15,21 +15,23 @@ class TerminalView(c: Context) : View(c) {
     var alt = false
         set(v) { field = v; onModifiers() }
     var onTick: () -> Unit = {}
-    private var theme = Prefs.THEMES[0]
+    private var theme = Prefs.THEMES[1]
     private var scroll = 0
     private var history = 0
     private var last = -1
     private var dy = 0f
     private var frame = IntArray(8192)
     private var chars = CharArray(256)
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
-        typeface = Typeface.MONOSPACE
-        textSize = 14 * resources.displayMetrics.scaledDensity
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        textSize = 13 * resources.displayMetrics.scaledDensity
         fontFeatureSettings = "'liga' off"
     }
     private var cw = 1f
     private var ch = 1f
     private var base = 0f
+    private val padX = (8 * resources.displayMetrics.density).toInt()
+    private val padY = (6 * resources.displayMetrics.density).toInt()
 
     fun applyPrefs() {
         val prefs = Prefs(context)
@@ -75,13 +77,22 @@ class TerminalView(c: Context) : View(c) {
         }
     })
 
-    init { isFocusable = true; isFocusableInTouchMode = true; measureFont() }
-    private fun measureFont() { cw = p.measureText("M"); ch = p.fontSpacing; base = -p.ascent() }
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        setPadding(padX, padY, padX, padY)
+        measureFont()
+    }
+    private fun measureFont() {
+        cw = p.measureText("0123456789abcdef") / 16f
+        ch = p.fontSpacing * 1.05f
+        base = -p.ascent()
+    }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); post(tick) }
     override fun onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow() }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = fit()
-    fun rows() = (height / ch).toInt().coerceAtLeast(2)
-    fun cols() = (width / cw).toInt().coerceAtLeast(2)
+    fun rows() = ((height - paddingTop - paddingBottom) / ch).toInt().coerceAtLeast(2)
+    fun cols() = ((width - paddingLeft - paddingRight) / cw).toInt().coerceAtLeast(2)
     private fun fit() { if (handle != 0L && width > 0) NativeBridge.resize(handle, rows(), cols()) }
     override fun onTouchEvent(e: MotionEvent): Boolean { zoom.onTouchEvent(e); if (!zoom.isInProgress) gestures.onTouchEvent(e); return true }
 
@@ -95,9 +106,11 @@ class TerminalView(c: Context) : View(c) {
         val rows = s[0]; val cols = s[1]; val curRow = s[2]; val curCol = s[3]
         history = s[4]
         if (chars.size < cols * 2) chars = CharArray(cols * 2)
+        val ox = paddingLeft.toFloat()
+        val oy = paddingTop.toFloat()
         for (r in 0 until rows) {
             val row = 5 + r * cols * 3
-            val y = r * ch
+            val y = oy + r * ch
             var start = 0
             var color = 0
             for (col in 0..cols) {
@@ -107,7 +120,7 @@ class TerminalView(c: Context) : View(c) {
                     else -> s[row + col * 3 + 2]
                 }
                 if (bg != color) {
-                    if (color != 0) { p.color = color; g.drawRect(start * cw, y, col * cw, y + ch, p) }
+                    if (color != 0) { p.color = color; g.drawRect(ox + start * cw, y, ox + col * cw, y + ch, p) }
                     start = col; color = bg
                 }
             }
@@ -115,7 +128,7 @@ class TerminalView(c: Context) : View(c) {
             var runStart = 0
             var runColor = 0
             fun flushRun() {
-                if (len > 0) { p.color = runColor; g.drawText(chars, 0, len, runStart * cw, y + base, p) }
+                if (len > 0) { p.color = runColor; g.drawText(chars, 0, len, ox + runStart * cw, y + base, p) }
                 len = 0
             }
             for (col in 0 until cols) {
@@ -133,7 +146,7 @@ class TerminalView(c: Context) : View(c) {
                     flushRun()
                     val count = Character.toChars(cp, chars, 0)
                     p.color = fg
-                    g.drawText(chars, 0, count, col * cw, y + base, p)
+                    g.drawText(chars, 0, count, ox + col * cw, y + base, p)
                 }
             }
             flushRun()
@@ -146,6 +159,18 @@ class TerminalView(c: Context) : View(c) {
         NativeBridge.write(handle, text.toByteArray()); invalidate()
     }
     private fun consume() { if (ctrl) ctrl = false; if (alt) alt = false }
+
+    /** يمسح السطر/السكربت الحالي فوراً دون ضغط مطول (Ctrl+E ثم Ctrl+U) */
+    fun clearLine() {
+        consume()
+        write("\u0005\u0015")
+    }
+
+    /** يمسح شاشة الطرفية بالكامل (Ctrl+L) */
+    fun clearScreen() {
+        consume()
+        write("\u000c")
+    }
 
     fun send(text: String, hwCtrl: Boolean = false, hwAlt: Boolean = false) {
         if (text.isEmpty()) return
