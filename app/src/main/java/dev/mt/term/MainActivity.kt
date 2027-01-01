@@ -12,6 +12,7 @@ import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var term: TerminalView
+    private lateinit var keyBar: LinearLayout
     private var ctrlKey: TextView? = null
     private var altKey: TextView? = null
     private var current = 0
@@ -35,36 +36,10 @@ class MainActivity : Activity() {
             addView(menuBtn, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
         }
 
-        val row1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(keyText("ESC") { term.send("\u001b") })
-            addView(keyText("/") { term.send("/") })
-            addView(keyText("-") { term.send("-") })
-            addView(keyText("HOME") { term.send("\u001b[H") })
-            addView(keyIcon(R.drawable.ic_arrow_up) { term.arrow('A') })
-            addView(keyText("END") { term.send("\u001b[F") })
-            addView(keyText("PGUP") { term.send("\u001b[5~") })
-        }
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(keyText("TAB") { term.send("\t") })
-            addView(keyText("CTRL") { term.ctrl = !term.ctrl }.also { ctrlKey = it })
-            addView(keyText("ALT") { term.alt = !term.alt }.also { altKey = it })
-            addView(keyIcon(R.drawable.ic_arrow_left) { term.arrow('D') })
-            addView(keyIcon(R.drawable.ic_arrow_down) { term.arrow('B') })
-            addView(keyIcon(R.drawable.ic_arrow_right) { term.arrow('C') })
-            addView(keyText("CLR") { term.clearLine() }.apply {
-                setTextColor(0xffff6b6b.toInt())
-                setOnLongClickListener { term.clearScreen(); true }
-            })
-        }
-
-        val keyBar = LinearLayout(this).apply {
+        keyBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             setPadding(dp(2), dp(2), dp(2), dp(4))
-            addView(row1, LinearLayout.LayoutParams(-1, dp(38)))
-            addView(row2, LinearLayout.LayoutParams(-1, dp(38)))
         }
 
         val root = LinearLayout(this).apply {
@@ -86,7 +61,42 @@ class MainActivity : Activity() {
         term.post { if (Sessions.tabs.isEmpty()) newTab() else select(0) }
     }
 
-    override fun onResume() { super.onResume(); term.applyPrefs() }
+    override fun onResume() { super.onResume(); term.applyPrefs(); buildKeys() }
+
+    private fun buildKeys() {
+        keyBar.removeAllViews()
+        ctrlKey = null
+        altKey = null
+        val names = Prefs(this).keys.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (names.isEmpty()) return
+        names.chunked((names.size + 1) / 2).forEach { group ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            group.forEach { row.addView(makeKey(it)) }
+            keyBar.addView(row, LinearLayout.LayoutParams(-1, dp(38)))
+        }
+        mark(ctrlKey, term.ctrl)
+        mark(altKey, term.alt)
+    }
+
+    private fun makeKey(name: String): View = when (name.uppercase()) {
+        "ESC" -> keyText("ESC") { term.send("\u001b") }
+        "TAB" -> keyText("TAB") { term.send("\t") }
+        "CTRL" -> keyText("CTRL") { term.ctrl = !term.ctrl }.also { ctrlKey = it }
+        "ALT" -> keyText("ALT") { term.alt = !term.alt }.also { altKey = it }
+        "HOME" -> keyText("HOME") { term.send("\u001b[H") }
+        "END" -> keyText("END") { term.send("\u001b[F") }
+        "PGUP" -> keyText("PGUP") { term.send("\u001b[5~") }
+        "PGDN" -> keyText("PGDN") { term.send("\u001b[6~") }
+        "UP" -> keyIcon(R.drawable.ic_arrow_up) { term.arrow('A') }
+        "DOWN" -> keyIcon(R.drawable.ic_arrow_down) { term.arrow('B') }
+        "RIGHT" -> keyIcon(R.drawable.ic_arrow_right) { term.arrow('C') }
+        "LEFT" -> keyIcon(R.drawable.ic_arrow_left) { term.arrow('D') }
+        "CLR" -> keyText("CLR") { term.clearLine() }.apply {
+            setTextColor(0xffff6b6b.toInt())
+            setOnLongClickListener { term.clearScreen(); true }
+        }
+        else -> keyText(name) { term.send(name) }
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
