@@ -47,7 +47,7 @@ class SettingsActivity : Activity() {
             text = "إبقاء الشاشة مضاءة"; isChecked = prefs.keepScreenOn
             setOnCheckedChangeListener { _, on -> prefs.keepScreenOn = on }
         })
-        label("أزرار الشريط، مفصولة بمسافات. الخاصة: ESC CTRL ALT TAB LEFT UP DOWN RIGHT")
+        label("أزرار الشريط (افصل بينها بمسافة):\nESC TAB CTRL ALT HOME END PGUP PGDN\nUP DOWN LEFT RIGHT CLR")
         keys = field(prefs.keys)
 
         title("النسخ الاحتياطي والاستعادة")
