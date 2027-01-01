@@ -29,10 +29,14 @@ impl Session {
         let c = |s: String| CString::new(s).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
         let shell = c(shell.into())?;
         let dir = c(home.into())?;
+        let rc = format!("{home}/.mkshrc");
+        if !std::path::Path::new(&rc).exists() {
+            std::fs::write(&rc, "p=\\~\nPS1='${PWD/#$HOME/$p} $ '\n")?;
+        }
         let env = [c("TERM=xterm-256color".into())?, c("COLORTERM=truecolor".into())?,
             c(format!("HOME={home}"))?, c(format!("TMPDIR={home}"))?, c("LANG=en_US.UTF-8".into())?,
             c("PATH=/system/bin:/system/xbin".into())?, c("ANDROID_ROOT=/system".into())?,
-            c("ANDROID_DATA=/data".into())?];
+            c("ANDROID_DATA=/data".into())?, c(format!("ENV={rc}"))?];
         let mut envp: Vec<*const libc::c_char> = env.iter().map(|s| s.as_ptr()).collect();
         envp.push(std::ptr::null());
         let argv = [shell.as_ptr(), std::ptr::null()];
