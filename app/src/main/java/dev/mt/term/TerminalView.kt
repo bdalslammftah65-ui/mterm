@@ -1,10 +1,12 @@
 package dev.mt.term
 
+import android.app.AlertDialog
 import android.content.*
 import android.graphics.*
 import android.text.InputType
 import android.view.*
 import android.view.inputmethod.*
+import android.widget.Toast
 
 class TerminalView(c: Context) : View(c) {
     var handle = 0L
@@ -64,10 +66,7 @@ class TerminalView(c: Context) : View(c) {
             if (lines != 0) { dy -= lines * ch; scroll = (scroll + lines).coerceIn(0, history); invalidate() }
             return true
         }
-        override fun onLongPress(e: MotionEvent) {
-            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip ?: return
-            if (clip.itemCount > 0) write(clip.getItemAt(0).coerceToText(context).toString().replace('\n', '\r'))
-        }
+        override fun onLongPress(e: MotionEvent) = showClipMenu()
     })
     private val zoom = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
@@ -99,6 +98,62 @@ class TerminalView(c: Context) : View(c) {
     private fun fit() { if (handle != 0L && width > 0) NativeBridge.resize(handle, rows(), cols()) }
     override fun onTouchEvent(e: MotionEvent): Boolean { zoom.onTouchEvent(e); if (!zoom.isInProgress) gestures.onTouchEvent(e); return true }
 
+    private fun snapshot(): Boolean {
+        if (handle == 0L) return false
+        var n = NativeBridge.snapshot(handle, scroll, frame)
+        if (n < 0) { frame = IntArray(-n); n = NativeBridge.snapshot(handle, scroll, frame) }
+        return n > 0
+    }
+
+    private fun screenLines(): List<String> {
+        if (!snapshot()) return emptyList()
+        val rows = frame[0]; val cols = frame[1]
+        return (0 until rows).map { r ->
+            val line = StringBuilder()
+            for (col in 0 until cols) {
+                val cp = frame[5 + (r * cols + col) * 3]
+                if (cp != 0) line.appendCodePoint(cp)
+            }
+            line.toString().trimEnd()
+        }.dropLastWhile { it.isEmpty() }
+    }
+
+    private fun copy(text: String) {
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("terminal", text))
+        Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun paste() {
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip ?: return
+        if (clip.itemCount > 0)
+            write(clip.getItemAt(0).coerceToText(context).toString().replace("\r\n", "\n").replace('\n', '\r'))
+    }
+
+    private fun showClipMenu() {
+        AlertDialog.Builder(context)
+            .setItems(arrayOf("لصق", "نسخ الشاشة", "تحديد أسطر للنسخ")) { _, which ->
+                when (which) {
+                    0 -> paste()
+                    1 -> copy(screenLines().joinToString("\n"))
+                    else -> selectLines()
+                }
+            }.show()
+    }
+
+    private fun selectLines() {
+        val lines = screenLines()
+        val checked = BooleanArray(lines.size)
+        AlertDialog.Builder(context)
+            .setMultiChoiceItems(lines.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("نسخ") { _, _ ->
+                val text = lines.filterIndexed { i, _ -> checked[i] }.joinToString("\n")
+                if (text.isNotEmpty()) copy(text)
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
     private fun isRtl(cp: Int) = cp in 0x0621..0x065F || cp == 0x060C || cp == 0x061B || cp == 0x061F
     private fun formCount(cp: Int) = if (cp in 0x0621..0x064A) forms[cp - 0x0621] - '0' else 0
     private fun joinsNext(cp: Int) = cp == 0x0640 || formCount(cp) == 4
@@ -126,16 +181,23 @@ class TerminalView(c: Context) : View(c) {
         p.textScaleX = 1f
     }
 
+    private fun drawCell(g: Canvas, cp: Int, x: Float, y: Float) {
+        val units = Character.toChars(cp, chars, 0)
+        var left = x
+        if (cp < 0x1100) {
+            val w = p.measureText(chars, 0, units)
+            if (w > cw) p.textScaleX = cw / w else left += (cw - w) / 2
+        }
+        g.drawText(chars, 0, units, left, y, p)
+        p.textScaleX = 1f
+    }
+
     override fun onDraw(g: Canvas) {
         g.drawColor(theme.bg)
-        if (handle == 0L) return
-        var n = NativeBridge.snapshot(handle, scroll, frame)
-        if (n < 0) { frame = IntArray(-n); n = NativeBridge.snapshot(handle, scroll, frame) }
-        if (n <= 0) return
+        if (!snapshot()) return
         val s = frame
         val rows = s[0]; val cols = s[1]; val curRow = s[2]; val curCol = s[3]
         history = s[4]
-        if (chars.size < cols * 2) chars = CharArray(cols * 2)
         if (src.size < cols) src = IntArray(cols)
         val ox = paddingLeft.toFloat()
         val oy = paddingTop.toFloat()
@@ -174,37 +236,17 @@ class TerminalView(c: Context) : View(c) {
                 }
             }
 
-            var len = 0
-            var runStart = 0
-            var runColor = 0
-            fun flushRun() {
-                if (len > 0) { p.color = runColor; g.drawText(chars, 0, len, ox + runStart * cw, y + base, p) }
-                len = 0
-            }
             for (v in 0 until cols) {
                 val l = src[v]
                 val cp = code(l)
+                if (cp == 32 || cp == 0) continue
                 var fg = s[row + l * 3 + 1]
                 if (fg == 0) fg = theme.fg
                 if (r == curRow && l == curCol) fg = Color.BLACK
-                if (cp == 32) {
-                    if (len > 0) chars[len++] = ' '
-                } else if (cp in 33..126) {
-                    if (len > 0 && fg != runColor) flushRun()
-                    if (len == 0) { runStart = v; runColor = fg }
-                    chars[len++] = cp.toChar()
-                } else {
-                    flushRun()
-                    p.color = fg
-                    if (isRtl(cp)) {
-                        drawArabic(g, cp, code(l - 1), code(l + 1), ox + v * cw, y + base)
-                    } else {
-                        val units = Character.toChars(cp, chars, 0)
-                        g.drawText(chars, 0, units, ox + v * cw, y + base, p)
-                    }
-                }
+                p.color = fg
+                if (isRtl(cp)) drawArabic(g, cp, code(l - 1), code(l + 1), ox + v * cw, y + base)
+                else drawCell(g, cp, ox + v * cw, y + base)
             }
-            flushRun()
         }
     }
 
