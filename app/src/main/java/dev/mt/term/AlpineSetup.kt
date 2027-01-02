@@ -9,7 +9,7 @@ import java.io.InputStream
 import java.util.zip.GZIPInputStream
 
 object AlpineSetup {
-    private const val ASSET = "alpine-minirootfs.tar.gz"
+    private const val ASSET = "alpine_rootfs.bin"
     @Volatile var lastError: String = ""
 
     private fun rootDir(c: Context) = File(c.filesDir, "alpine")
