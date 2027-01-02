@@ -63,7 +63,12 @@ class MainActivity : Activity() {
 
     private fun boot(termBox: FrameLayout) {
         if (Sessions.tabs.isNotEmpty()) { select(0); return }
-        if (AlpineSetup.isReady(this) || !AlpineSetup.isBundled(this)) { newTab(); return }
+        if (AlpineSetup.isReady(this)) { newTab(); return }
+        if (!AlpineSetup.isBundled(this)) {
+            Toast.makeText(this, "Alpine: ${AlpineSetup.lastError}", Toast.LENGTH_LONG).show()
+            newTab()
+            return
+        }
 
         val ar = Strings.of(this).isArabic
         val overlay = TextView(this).apply {
@@ -75,9 +80,10 @@ class MainActivity : Activity() {
         }
         termBox.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         Thread {
-            AlpineSetup.installIfNeeded(applicationContext)
+            val ok = AlpineSetup.installIfNeeded(applicationContext)
             runOnUiThread {
                 termBox.removeView(overlay)
+                if (!ok) Toast.makeText(this, "Alpine: ${AlpineSetup.lastError}", Toast.LENGTH_LONG).show()
                 if (!isFinishing && Sessions.tabs.isEmpty()) newTab()
             }
         }.start()
