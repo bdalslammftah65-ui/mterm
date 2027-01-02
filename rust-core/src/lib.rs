@@ -3,6 +3,7 @@ mod term;
 use jni::{JNIEnv, objects::{JByteArray, JIntArray, JObject, JString}, sys::{jboolean, jint, jlong}};
 use pty::{lock, Session};
 use std::sync::atomic::Ordering::SeqCst;
+use term::{FLAG_BOLD, FLAG_INV, FLAG_UNDERLINE};
 
 unsafe fn get<'a>(h: jlong) -> &'a Session { &*(h as *const Session) }
 
@@ -53,13 +54,16 @@ pub unsafe extern "system" fn Java_dev_mt_term_NativeBridge_snapshot(env: JNIEnv
         v.extend([t.rows as i32, t.cols as i32, cur, t.x.min(t.cols - 1) as i32, t.history.len() as i32]);
         for line in t.history.iter().skip(t.history.len() - back).chain(t.screen.iter()).take(t.rows) {
             for i in 0..t.cols {
-                let (ch, mut fg, mut bg, inv) = line.get(i).map_or((' ', 0, 0, false), |c| (c.c, c.fg, c.bg, c.inv));
-                if inv {
-                    let f = if fg == 0 { 0xffdddddd } else { fg };
+                let (ch, mut fg, mut bg, flags) = line.get(i).map_or((' ', 0, 0, 0), |c| (c.c, c.fg, c.bg, c.flags));
+                if flags & FLAG_INV != 0 {
+                    let f = if fg == 0 { 0xffe8e8e8 } else { fg };
                     fg = if bg == 0 { 0xff101010 } else { bg };
                     bg = f;
                 }
-                v.extend([ch as i32, fg as i32, bg as i32]);
+                let mut packed = ch as u32;
+                if flags & FLAG_BOLD != 0 { packed |= 1 << 24; }
+                if flags & FLAG_UNDERLINE != 0 { packed |= 1 << 25; }
+                v.extend([packed as i32, fg as i32, bg as i32]);
             }
         }
     }
