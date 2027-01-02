@@ -281,16 +281,20 @@ class TerminalView(c: Context) : View(c) {
                     }
                     val left = ox + v * cw
                     val width = (vEnd - v) * cw
-                    p.color = textColor(l0)
-                    drawArabicRun(g, len, left, width, y + base)
-                    // إعادة رسم الجزء الواقع تحت المؤشر بالأسود
-                    val cursorAt = (v until vEnd).firstOrNull { r == curRow && src[it] == curCol }
-                    if (cursorAt != null) {
-                        g.save()
-                        g.clipRect(ox + cursorAt * cw, y, ox + (cursorAt + 1) * cw, y + ch)
-                        p.color = Color.BLACK
-                        drawArabicRun(g, len, left, width, y + base)
-                        g.restore()
+                    // رسم كل مقطع لوني داخل النص العربي مع الحفاظ على وصل الحروف
+                    var segStart = v
+                    var segColor = fgOf(src[v])
+                    for (k in (v + 1)..vEnd) {
+                        val nextColor = if (k < vEnd) fgOf(src[k]) else segColor + 1
+                        if (nextColor != segColor) {
+                            g.save()
+                            g.clipRect(ox + segStart * cw, y, ox + k * cw, y + ch)
+                            p.color = segColor
+                            drawArabicRun(g, len, left, width, y + base)
+                            g.restore()
+                            segStart = k
+                            segColor = nextColor
+                        }
                     }
                     v = vEnd
                 } else if (cp0 in 33..126) {
