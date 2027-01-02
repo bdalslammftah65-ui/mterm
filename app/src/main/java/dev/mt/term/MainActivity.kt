@@ -58,7 +58,29 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         term.onTick = ::diagnose
-        term.post { if (Sessions.tabs.isEmpty()) newTab() else select(0) }
+        term.post { boot(termBox) }
+    }
+
+    private fun boot(termBox: FrameLayout) {
+        if (Sessions.tabs.isNotEmpty()) { select(0); return }
+        if (AlpineSetup.isReady(this) || !AlpineSetup.isBundled(this)) { newTab(); return }
+
+        val ar = Strings.of(this).isArabic
+        val overlay = TextView(this).apply {
+            text = if (ar) "جاري تجهيز البيئة..." else "Setting up Linux environment..."
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xe6000000.toInt())
+        }
+        termBox.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        Thread {
+            AlpineSetup.installIfNeeded(applicationContext)
+            runOnUiThread {
+                termBox.removeView(overlay)
+                if (!isFinishing && Sessions.tabs.isEmpty()) newTab()
+            }
+        }.start()
     }
 
     override fun onResume() { super.onResume(); term.applyPrefs(); buildKeys() }
@@ -149,7 +171,13 @@ class MainActivity : Activity() {
     }
 
     private fun newTab() {
-        val shell = Prefs(this).shell.takeIf { File(it).canExecute() } ?: Prefs.SHELL
+        val customShell = Prefs(this).shell
+        val shell = when {
+            customShell != Prefs.SHELL && File(customShell).canExecute() -> customShell
+            AlpineSetup.isReady(this) -> AlpineSetup.launcher(this).path
+            File(customShell).canExecute() -> customShell
+            else -> Prefs.SHELL
+        }
         val h = NativeBridge.create(shell, filesDir.path, term.rows(), term.cols())
         if (h == 0L) { Toast.makeText(this, Strings.of(this).ptyFail, Toast.LENGTH_LONG).show(); return }
         Sessions.tabs.add(Tab(h, "sh ${Sessions.tabs.size + 1}"))
