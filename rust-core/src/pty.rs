@@ -35,10 +35,14 @@ impl Session {
         let c = |s: String| CString::new(s).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
         let shell = c(shell.into())?;
         let dir = c(home.into())?;
+        let rc_path = format!("{home}/.mkshrc");
+        if !std::path::Path::new(&rc_path).exists() {
+            let _ = std::fs::write(&rc_path, "PS1='$([ \"$PWD\" = \"$HOME\" ] && echo \"~\" || echo \"${PWD##*/}\") $ '\n");
+        }
         let env = [c("TERM=xterm-256color".into())?, c("COLORTERM=truecolor".into())?,
-            c(format!("HOME={home}"))?, c(format!("TMPDIR={home}"))?, c("LANG=en_US.UTF-8".into())?,
-            c("PATH=/system/bin:/system/xbin".into())?, c("ANDROID_ROOT=/system".into())?,
-            c("ANDROID_DATA=/data".into())?];
+            c(format!("HOME={home}"))?, c(format!("TMPDIR={home}"))?, c(format!("ENV={rc_path}"))?,
+            c("LANG=en_US.UTF-8".into())?, c("PATH=/system/bin:/system/xbin".into())?,
+            c("ANDROID_ROOT=/system".into())?, c("ANDROID_DATA=/data".into())?];
         let mut envp: Vec<*const libc::c_char> = env.iter().map(|s| s.as_ptr()).collect();
         envp.push(std::ptr::null());
         let argv = [shell.as_ptr(), std::ptr::null()];
