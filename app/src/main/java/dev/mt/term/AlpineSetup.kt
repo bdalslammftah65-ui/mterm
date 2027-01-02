@@ -10,6 +10,7 @@ import java.util.zip.GZIPInputStream
 
 object AlpineSetup {
     private const val ASSET = "alpine-minirootfs.tar.gz"
+    @Volatile var lastError: String = ""
 
     private fun rootDir(c: Context) = File(c.filesDir, "alpine")
     private fun readyFlag(c: Context) = File(rootDir(c), ".ready")
@@ -17,15 +18,25 @@ object AlpineSetup {
     private fun loaderBin(c: Context) = File(c.applicationInfo.nativeLibraryDir, "libproot_loader.so")
     fun launcher(c: Context) = File(c.filesDir, "alpine-sh")
 
-    fun isBundled(c: Context): Boolean =
-        prootBin(c).exists() && runCatching { c.assets.open(ASSET).use { true } }.getOrDefault(false)
+    fun isBundled(c: Context): Boolean {
+        val proot = prootBin(c)
+        if (!proot.exists()) {
+            lastError = "missing proot: ${proot.path}"
+            return false
+        }
+        val hasAsset = runCatching { c.assets.open(ASSET).use { true } }.getOrElse {
+            lastError = "missing asset: ${it.message}"
+            false
+        }
+        return hasAsset
+    }
 
     fun isReady(c: Context): Boolean = readyFlag(c).exists() && launcher(c).canExecute()
 
     fun installIfNeeded(c: Context): Boolean {
         if (isReady(c)) return true
         if (!isBundled(c)) return false
-        return runCatching {
+        return try {
             val root = rootDir(c)
             if (root.exists()) root.deleteRecursively()
             root.mkdirs()
@@ -72,7 +83,7 @@ object AlpineSetup {
                     esac
                     """.trimIndent() + "\n"
                 )
-                Os.chmod(path, 0x1ED) // 0755
+                Os.chmod(path, 0x1ED)
             }
 
             val proot = prootBin(c).path
@@ -102,12 +113,16 @@ object AlpineSetup {
                       /bin/sh -l
                     """.trimIndent() + "\n"
                 )
-                Os.chmod(path, 0x1ED) // 0755
+                Os.chmod(path, 0x1ED)
             }
 
             readyFlag(c).writeText("ok")
+            lastError = ""
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            lastError = "setup err: ${t.javaClass.simpleName}: ${t.message}"
+            false
+        }
     }
 
     private fun readFully(input: InputStream, buf: ByteArray): Int {
