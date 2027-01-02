@@ -211,14 +211,6 @@ class TerminalView(c: Context) : View(c) {
         if (isWord(cpAt(col))) {
             while (c1 > 0 && isWord(cpAt(c1 - 1))) c1--
             while (c2 + 1 < cols && isWord(cpAt(c2 + 1))) c2++
-        } else {
-            var lastNonSpace = cols - 1
-            while (lastNonSpace > 0 && !isWord(cpAt(lastNonSpace))) lastNonSpace--
-            if (isWord(cpAt(lastNonSpace))) {
-                c1 = 0; c2 = lastNonSpace
-            } else {
-                c1 = 0; c2 = (cols - 1).coerceAtLeast(0)
-            }
         }
         selecting = true
         selR1 = r; selC1 = c1
@@ -257,8 +249,13 @@ class TerminalView(c: Context) : View(c) {
 
     private fun paste() {
         val clip = context.getSystemService(ClipboardManager::class.java).primaryClip ?: return
-        if (clip.itemCount > 0)
-            write(clip.getItemAt(0).coerceToText(context).toString().replace("\r\n", "\n").replace('\n', '\r'))
+        if (clip.itemCount > 0) {
+            val txt = clip.getItemAt(0).coerceToText(context).toString()
+                .replace("\r\n", "\n")
+                .trimEnd('\n', '\r')
+                .replace('\n', '\r')
+            if (txt.isNotEmpty()) write(txt)
+        }
     }
 
     private fun dismissPopup() {
