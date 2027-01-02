@@ -43,12 +43,18 @@ class TerminalView(c: Context) : View(c) {
     private var selC1 = 0
     private var selR2 = 0
     private var selC2 = 0
-    private var dragHandle = 0 // 0=none, 1=start, 2=end
+    private var dragHandle = 0
     private var selPopup: PopupWindow? = null
     private val handleColor = 0xff2196f3.toInt()
     private val handleRadius = 11 * resources.displayMetrics.density
     private val handleTouch = 30 * resources.displayMetrics.density
     private val handlePath = Path()
+
+    companion object {
+        private const val CP_MASK = 0x001F_FFFF
+        private const val BIT_BOLD = 1 shl 24
+        private const val BIT_UNDERLINE = 1 shl 25
+    }
 
     fun applyPrefs() {
         val prefs = Prefs(context)
@@ -195,9 +201,9 @@ class TerminalView(c: Context) : View(c) {
         if (!snapshot()) return
         val r = clampRow(y).coerceAtMost((frame[0] - 1).coerceAtLeast(0))
         val cols = frame[1]
-        var col = clampCol(x).coerceAtMost((cols - 1).coerceAtLeast(0))
+        val col = clampCol(x).coerceAtMost((cols - 1).coerceAtLeast(0))
         val row = 5 + r * cols * 3
-        fun cpAt(i: Int) = frame[row + i * 3]
+        fun cpAt(i: Int) = frame[row + i * 3] and CP_MASK
         fun isWord(cp: Int) = cp != 0 && cp != 32
 
         var c1 = col
@@ -232,7 +238,7 @@ class TerminalView(c: Context) : View(c) {
             val to = if (r == e.first) e.second.coerceIn(0, cols - 1) else cols - 1
             val line = StringBuilder()
             for (col in from..to) {
-                val cp = frame[5 + (r * cols + col) * 3]
+                val cp = frame[5 + (r * cols + col) * 3] and CP_MASK
                 if (cp != 0) line.appendCodePoint(cp)
             }
             sb.append(line.toString().trimEnd())
@@ -356,17 +362,13 @@ class TerminalView(c: Context) : View(c) {
         val cx = if (isStart) x - r * 0.5f else x + r * 0.5f
         val cy = y + r
         p.color = handleColor
+        p.isFakeBoldText = false
+        p.isUnderlineText = false
         g.drawCircle(cx, cy, r, p)
         handlePath.reset()
-        if (isStart) {
-            handlePath.moveTo(x, y)
-            handlePath.lineTo(x, cy)
-            handlePath.lineTo(cx, cy - r)
-        } else {
-            handlePath.moveTo(x, y)
-            handlePath.lineTo(x, cy)
-            handlePath.lineTo(cx, cy - r)
-        }
+        handlePath.moveTo(x, y)
+        handlePath.lineTo(x, cy)
+        handlePath.lineTo(cx, cy - r)
         handlePath.close()
         g.drawPath(handlePath, p)
     }
@@ -385,7 +387,9 @@ class TerminalView(c: Context) : View(c) {
         for (r in 0 until rows) {
             val row = 5 + r * cols * 3
             val y = oy + r * ch
-            fun code(i: Int) = if (i in 0 until cols) s[row + i * 3] else 0
+            fun rawOf(i: Int) = if (i in 0 until cols) s[row + i * 3] else 0
+            fun code(i: Int) = rawOf(i) and CP_MASK
+            fun attr(i: Int) = rawOf(i) and (BIT_BOLD or BIT_UNDERLINE)
             fun textColor(i: Int): Int {
                 val fg = s[row + i * 3 + 1]
                 return if (fg == 0) theme.fg else fg
@@ -409,6 +413,8 @@ class TerminalView(c: Context) : View(c) {
             }
 
             // رسم الخلفيات والمؤشر والتحديد في مستطيلات مدمجة
+            p.isFakeBoldText = false
+            p.isUnderlineText = false
             var start = 0
             var color = 0
             for (v in 0..cols) {
@@ -424,7 +430,7 @@ class TerminalView(c: Context) : View(c) {
                 }
             }
 
-            // رسم النصوص: العربية كمقطع واحد مع فصل الألوان، وASCII مدمجاً
+            // رسم النصوص: العربية كمقطع واحد مع فصل الألوان والسمات، وASCII مدمجاً
             var v = 0
             while (v < cols) {
                 val l0 = src[v]
@@ -450,39 +456,56 @@ class TerminalView(c: Context) : View(c) {
                     val width = (vEnd - v) * cw
                     var segStart = v
                     var segColor = fgOf(src[v])
+                    var segAttr = attr(src[v])
                     for (k in (v + 1)..vEnd) {
                         val nextColor = if (k < vEnd) fgOf(src[k]) else segColor + 1
-                        if (nextColor != segColor) {
+                        val nextAttr = if (k < vEnd) attr(src[k]) else -1
+                        if (nextColor != segColor || nextAttr != segAttr) {
                             g.save()
                             g.clipRect(ox + segStart * cw, y, ox + k * cw, y + ch)
                             p.color = segColor
+                            p.isFakeBoldText = (segAttr and BIT_BOLD) != 0
+                            p.isUnderlineText = (segAttr and BIT_UNDERLINE) != 0
                             drawArabicRun(g, len, left, width, y + base)
                             g.restore()
                             segStart = k
                             segColor = nextColor
+                            segAttr = nextAttr
                         }
                     }
+                    p.isFakeBoldText = false
+                    p.isUnderlineText = false
                     v = vEnd
                 } else if (cp0 in 33..126) {
                     val fg = fgOf(l0)
+                    val at = attr(l0)
                     val runStart = v
                     var len = 0
                     while (v < cols) {
                         val ln = src[v]
                         val cpn = code(ln)
-                        if (cpn == 32) {
+                        if (cpn == 32 && attr(ln) == at) {
                             chars[len++] = ' '
                             v++
-                        } else if (cpn in 33..126 && fgOf(ln) == fg) {
+                        } else if (cpn in 33..126 && fgOf(ln) == fg && attr(ln) == at) {
                             chars[len++] = cpn.toChar()
                             v++
                         } else break
                     }
                     p.color = fg
+                    p.isFakeBoldText = (at and BIT_BOLD) != 0
+                    p.isUnderlineText = (at and BIT_UNDERLINE) != 0
                     g.drawText(chars, 0, len, ox + runStart * cw, y + base, p)
+                    p.isFakeBoldText = false
+                    p.isUnderlineText = false
                 } else {
+                    val at = attr(l0)
                     p.color = fgOf(l0)
+                    p.isFakeBoldText = (at and BIT_BOLD) != 0
+                    p.isUnderlineText = (at and BIT_UNDERLINE) != 0
                     drawCell(g, cp0, ox + v * cw, y + base)
+                    p.isFakeBoldText = false
+                    p.isUnderlineText = false
                     v++
                 }
             }
