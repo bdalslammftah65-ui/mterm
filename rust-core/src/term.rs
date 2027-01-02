@@ -1,9 +1,13 @@
 use std::collections::VecDeque;
 use vte::{Params, Perform};
 
+pub const FLAG_INV: u8 = 1;
+pub const FLAG_BOLD: u8 = 2;
+pub const FLAG_UNDERLINE: u8 = 4;
+
 #[derive(Clone, Copy)]
-pub struct Cell { pub c: char, pub fg: u32, pub bg: u32, pub inv: bool }
-const BLANK: Cell = Cell { c: ' ', fg: 0, bg: 0, inv: false };
+pub struct Cell { pub c: char, pub fg: u32, pub bg: u32, pub flags: u8 }
+const BLANK: Cell = Cell { c: ' ', fg: 0, bg: 0, flags: 0 };
 const HISTORY: usize = 1000;
 
 pub struct Term {
@@ -14,8 +18,10 @@ pub struct Term {
 }
 
 fn indexed(n: u16) -> u32 {
-    const B: [u32; 16] = [0x000000,0xcd3131,0x0dbc79,0xe5e510,0x2472c8,0xbc3fbc,0x11a8cd,0xe5e5e5,
-        0x666666,0xf14c4c,0x23d18b,0xf5f543,0x3b8eea,0xd670d6,0x29b8db,0xffffff];
+    const B: [u32; 16] = [
+        0x000000, 0xf15c5c, 0x26d98a, 0xf5e847, 0x4b9eff, 0xd878d8, 0x2cc8e8, 0xe8e8e8,
+        0x7a7a7a, 0xff7b7b, 0x4df0a4, 0xfff475, 0x73b6ff, 0xeb99eb, 0x5ce1ff, 0xffffff,
+    ];
     let n = n.min(255) as u32;
     let rgb = match n {
         0..=15 => B[n as usize],
@@ -118,8 +124,12 @@ impl Term {
             let n = p[i];
             match n {
                 0 => self.pen = BLANK,
-                7 => self.pen.inv = true,
-                27 => self.pen.inv = false,
+                1 => self.pen.flags |= FLAG_BOLD,
+                4 => self.pen.flags |= FLAG_UNDERLINE,
+                7 => self.pen.flags |= FLAG_INV,
+                22 => self.pen.flags &= !FLAG_BOLD,
+                24 => self.pen.flags &= !FLAG_UNDERLINE,
+                27 => self.pen.flags &= !FLAG_INV,
                 30..=37 => self.pen.fg = indexed(n - 30),
                 90..=97 => self.pen.fg = indexed(n - 82),
                 40..=47 => self.pen.bg = indexed(n - 40),
